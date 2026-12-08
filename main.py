@@ -1,106 +1,73 @@
 #!/usr/bin/env python3
-"""BTC Tomorrow: Sharpest Price Call Wins.
+"""BTC Tomorrow — a single committed price call for the next 24 hours.
 
-Writes tomorrow's BTC call to /output/entry.txt (or the path in the
-ENTRY_OUTPUT environment variable): one committed direction with a
-price target, the single catalyst that can move BTC inside the next
-24 hours, and an exact invalidation level where the call is dead.
+The program holds the three levels the call stands on, renders the
+call as plain text, checks it against the competition gate and writes
+it to /output/entry.txt. Nothing is fetched and nothing is random:
+the levels below were fixed from the spot snapshot taken on the
+morning of 8 December 2026 (spot near $47,850, the day's high at
+$48,702, the day's low at $45,781).
 
-The call is derived from the market snapshot below, taken on the
-morning of 2026-12-08 (Asia/Jakarta) from public spot feeds that all
-agreed within a few dollars of each other:
+Reasoning, in short: price bounced off the low and is pressing the
+high without breaking it. Shorts who sold into that bounce are
+crowded on the wrong side of $48,700; an hourly close through it
+leaves them no exit but buying, and that covering is what carries
+price the last leg to $51,200. Under $46,900 the bounce has failed
+and the idea is finished, not early.
 
-- Spot:        ~$47,850, up about 4.3% on the day
-- 24h range:   $45,781 low to $48,702 high
-- Day's open:  ~$46,386, so the bounce is intact but the day's high
-               has not broken yet
-
-Thesis: the bounce is a short base, not a top. A 1-hour close above
-the 24h high at $48,700 leaves the shorts opened into this bounce
-underwater with no nearby cover level, so their forced buying is the
-fuel for a measured extension of $2,500 to $51,200. The call dies on
-a 1-hour close below $46,900, back under the day's open shelf, where
-the squeeze premise is gone.
-
-Pure standard library. Deterministic: the same bytes on every run.
-The program reads no network, no files and no environment besides the
-optional output-path override, so the sandbox run matches this one.
+Standard library only.
 """
 
 import os
 import sys
 
-# --- Market snapshot (2026-12-08, public spot feeds) ----------------
-SPOT = 47850        # BTC/USD spot when the call was written
-DAY_HIGH = 48702    # 24h high: the level the squeeze triggers above
-DAY_LOW = 45781     # 24h low: the base the bounce launched from
+# Levels, in whole dollars.
+TRIGGER = 48_700        # hourly close above the day's high starts it
+TARGET = 51_200         # where the covering squeeze is expected to end
+DEAD_BELOW = 46_900     # hourly close under this kills the call
 
-# --- Levels derived from the snapshot --------------------------------
-# Breakout trigger: the day's high, rounded to the clean hundred the
-# market itself watches. A 1-hour close above it starts the squeeze.
-BREAKOUT = round(DAY_HIGH / 100) * 100            # 48,700
-
-# Target: a measured extension of $2,500 above the trigger, roughly
-# the size of the base the bounce built between the low and the high.
-TARGET = BREAKOUT + 2500                          # 51,200
-
-# Invalidation: $1,800 under the trigger, below the day's open shelf.
-# A 1-hour close there means the squeeze never fired and the bounce
-# has failed, so the call is dead rather than merely early.
-INVALIDATION = BREAKOUT - 1800                    # 46,900
-
-MAX_CHARS = 400  # the competition gate: 1 to 400 characters
+LIMIT = 400             # gate: entry text is 1..400 characters
 
 
-def money(value):
-    """Format a USD level the way a trade note writes it: $51,200."""
-    return f"${value:,}"
-
-
-def build_call():
-    """Assemble the two-sentence call from the derived levels."""
-    first = (
-        f"BTC extends tomorrow to {money(TARGET)}: a 1-hour close above "
-        f"today's {money(BREAKOUT)} high forces the shorts piled into "
-        f"this bounce to cover, and that liquidation flow is the fuel."
+def render_call(trigger: int, target: int, dead_below: int) -> str:
+    """Build the call text from its three levels."""
+    opening = (
+        f"Tomorrow BTC trades up to ${target:,}. Once an hourly close "
+        f"clears ${trigger:,}, the shorts who sold this bounce are "
+        f"trapped, and their covering bids do the pushing."
     )
-    second = (
-        f"The call is dead if BTC prints a 1-hour close below "
-        f"{money(INVALIDATION)}."
-    )
-    return f"{first} {second}"
+    exit_line = f"Kill the call on an hourly close under ${dead_below:,}."
+    return opening + " " + exit_line
 
 
-def passes_gate(text):
-    """Mirror the sealed gate: UTF-8 text, 1-400 chars, not blank."""
-    if not (1 <= len(text) <= MAX_CHARS):
+def gate_ok(text: str) -> bool:
+    """The sealed gate wants UTF-8 text of 1..LIMIT chars, not blank."""
+    if not 1 <= len(text) <= LIMIT:
         return False
     if not text.strip():
         return False
-    return True
+    # The call is a plain note: a stray newline would change its bytes.
+    return "\n" not in text and "\r" not in text
 
 
-def main():
-    text = build_call()
-
-    if not passes_gate(text):
-        print(
-            f"error: call is {len(text)} characters or blank, "
-            f"gate allows 1-{MAX_CHARS}",
-            file=sys.stderr,
-        )
+def main() -> int:
+    text = render_call(TRIGGER, TARGET, DEAD_BELOW)
+    if not gate_ok(text):
+        print(f"call failed the gate at {len(text)} characters",
+              file=sys.stderr)
         return 1
 
-    out_path = os.environ.get("ENTRY_OUTPUT", "/output/entry.txt")
-    out_dir = os.path.dirname(out_path)
-    if out_dir:
-        os.makedirs(out_dir, exist_ok=True)
-    with open(out_path, "w", encoding="utf-8") as handle:
+    destination = os.environ.get("ENTRY_OUTPUT", "/output/entry.txt")
+    folder = os.path.dirname(destination)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    with open(destination, "w", encoding="utf-8") as handle:
         handle.write(text)
 
-    print(f"wrote {len(text)} characters to {out_path}")
+    print(f"wrote {len(text)} characters to {destination}:")
+    print(text)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())
